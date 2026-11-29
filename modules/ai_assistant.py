@@ -1,7 +1,6 @@
 import os
 import json
-import urllib.request
-import urllib.error
+import requests
 
 def get_gemini_api_key():
     """Retrieve Gemini API key from environment variables."""
@@ -208,35 +207,9 @@ def _extract_interaction_text(data):
 
 def _call_gemini_interactions(api_key, model_name, system_instruction, prompt):
     """
-    Call Google Gemini Interactions API using google-genai SDK (>=3.5.0) when available,
-    falling back seamlessly to the official Interactions REST endpoint.
+    Call Google Gemini Interactions REST API directly with strict timeout bounds
+    so serverless functions never hang on SDK retry loops.
     """
-    try:
-        from google import genai
-        client = genai.Client(api_key=api_key)
-        if hasattr(client, "interactions"):
-            interaction = client.interactions.create(
-                model=model_name,
-                system_instruction=system_instruction,
-                input=prompt,
-                generation_config={"thinking_level": "low"},
-                store=False,
-            )
-            text = getattr(interaction, "output_text", None)
-            if not text and getattr(interaction, "steps", None):
-                parts = []
-                for step in interaction.steps:
-                    if getattr(step, "type", None) == "model_output":
-                        for item in getattr(step, "content", []) or []:
-                            t = getattr(item, "text", None)
-                            if t:
-                                parts.append(t)
-                text = "\n".join(parts).strip()
-            if text:
-                return str(text).strip()
-    except ImportError:
-        pass
-
     payload = {
         "model": model_name,
         "system_instruction": system_instruction,
@@ -247,18 +220,25 @@ def _call_gemini_interactions(api_key, model_name, system_instruction, prompt):
         "store": False,
     }
     url = "https://generativelanguage.googleapis.com/v1beta/interactions"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode('utf-8'),
-        headers={
-            'Content-Type': 'application/json',
-            'x-goog-api-key': api_key,
-            'Api-Revision': '2026-05-20',
-        }
-    )
-    with urllib.request.urlopen(req, timeout=18) as resp:
-        data = json.loads(resp.read().decode('utf-8'))
-        return _extract_interaction_text(data)
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+        "Api-Revision": "2026-05-20",
+    }
+    resp = requests.post(url, json=payload, headers=headers, timeout=6.5)
+    if resp.status_code != 200:
+        err_detail = f"HTTP {resp.status_code}"
+        try:
+            err_json = resp.json()
+            if isinstance(err_json, list) and err_json:
+                err_json = err_json[0]
+            msg = (err_json.get("error") or {}).get("message")
+            if msg:
+                err_detail = f"HTTP {resp.status_code}: {msg}"
+        except Exception:
+            pass
+        raise RuntimeError(err_detail)
+    return _extract_interaction_text(resp.json())
 
 
 def ask_ai_assistant(user_message, session_data):
@@ -309,6 +289,9 @@ def ask_ai_assistant(user_message, session_data):
                 }
         except Exception as e:
             last_err = e
+            # Fail fast on auth/invalid API key errors without wasting another roundtrip
+            if "HTTP 400" in str(e) or "HTTP 401" in str(e) or "HTTP 403" in str(e):
+                break
 
     # Graceful fallback on network, key, or API error
     fallback_reply = generate_deterministic_scientific_response(user_message, session_data)
@@ -318,7 +301,7 @@ def ask_ai_assistant(user_message, session_data):
             'response': fallback_reply,
             'engine': 'BioPrism Deterministic Scientific Interpreter (API connection fallback)',
             'api_configured': True,
-            'notice': f"External LLM API call encountered: {str(last_err)[:80]}. Provided grounded interpretation from local analysis data."
+            'notice': f"External LLM API call encountered: {str(last_err)[:120]}. Provided grounded interpretation from local analysis data."
         }
     return {
         'success': True,
