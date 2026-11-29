@@ -186,10 +186,85 @@ def generate_deterministic_scientific_response(user_query, session_data):
         f"*Notice: These computational findings serve as prioritizations for prospective bench validation.*"
     )
 
+def _extract_interaction_text(data):
+    """Extract text content from a Gemini Interactions REST API JSON response."""
+    if not isinstance(data, dict):
+        return ""
+    if data.get("output_text"):
+        return str(data["output_text"]).strip()
+    texts = []
+    for step in data.get("steps", []):
+        if step.get("type") == "model_output":
+            for item in step.get("content", []):
+                if item.get("type") == "text" and item.get("text"):
+                    texts.append(item["text"])
+    if texts:
+        return "\n".join(texts).strip()
+    for out in data.get("outputs", []):
+        if isinstance(out, dict) and out.get("text"):
+            texts.append(out["text"])
+    return "\n".join(texts).strip()
+
+
+def _call_gemini_interactions(api_key, model_name, system_instruction, prompt):
+    """
+    Call Google Gemini Interactions API using google-genai SDK (>=3.5.0) when available,
+    falling back seamlessly to the official Interactions REST endpoint.
+    """
+    try:
+        from google import genai
+        client = genai.Client(api_key=api_key)
+        if hasattr(client, "interactions"):
+            interaction = client.interactions.create(
+                model=model_name,
+                system_instruction=system_instruction,
+                input=prompt,
+                generation_config={"thinking_level": "low"},
+                store=False,
+            )
+            text = getattr(interaction, "output_text", None)
+            if not text and getattr(interaction, "steps", None):
+                parts = []
+                for step in interaction.steps:
+                    if getattr(step, "type", None) == "model_output":
+                        for item in getattr(step, "content", []) or []:
+                            t = getattr(item, "text", None)
+                            if t:
+                                parts.append(t)
+                text = "\n".join(parts).strip()
+            if text:
+                return str(text).strip()
+    except ImportError:
+        pass
+
+    payload = {
+        "model": model_name,
+        "system_instruction": system_instruction,
+        "input": prompt,
+        "generation_config": {
+            "thinking_level": "low"
+        },
+        "store": False,
+    }
+    url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'Content-Type': 'application/json',
+            'x-goog-api-key': api_key,
+            'Api-Revision': '2026-05-20',
+        }
+    )
+    with urllib.request.urlopen(req, timeout=18) as resp:
+        data = json.loads(resp.read().decode('utf-8'))
+        return _extract_interaction_text(data)
+
+
 def ask_ai_assistant(user_message, session_data):
     """
     Main entry point for AI-assisted interpretation.
-    If GEMINI_API_KEY is available, queries Google Gemini API with grounded context.
+    If GEMINI_API_KEY is available, queries Google Gemini API (gemini-4-hydrogen) via Interactions API.
     Otherwise, gracefully employs the BioPrism Deterministic Scientific Interpreter.
     """
     api_key = get_gemini_api_key()
@@ -205,9 +280,6 @@ def ask_ai_assistant(user_message, session_data):
             'notice': 'Gemini API key not configured in environment variables. Providing domain-specific scientific interpretation directly from active session data.'
         }
 
-    # Call Gemini API
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    
     system_instruction = (
         "You are the BioPrism Bioinformatics AI Assistant, an expert in transcriptomics, differential expression (Limma/DESeq2), "
         "pathway enrichment (GSEApy/Enrichr), protein-protein interaction networks (STRING DB/NetworkX), and biomarker machine learning validation.\n\n"
@@ -221,52 +293,36 @@ def ask_ai_assistant(user_message, session_data):
 
     prompt = f"ACTIVE BIOPRISM SESSION CONTEXT:\n{context_str}\n\nUSER QUESTION:\n{user_message}"
 
-    payload = {
-        "contents": [
-            {
-                "parts": [
-                    {"text": system_instruction + "\n\n" + prompt}
-                ]
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.2,
-            "maxOutputTokens": 1024
-        }
-    }
-
-    try:
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode('utf-8'),
-            headers={'Content-Type': 'application/json'}
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-            candidates = data.get('candidates', [])
-            if candidates and 'content' in candidates[0] and 'parts' in candidates[0]['content']:
-                reply = candidates[0]['content']['parts'][0].get('text', '')
+    last_err = None
+    for model_id, display_name in [
+        ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+        ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+    ]:
+        try:
+            reply = _call_gemini_interactions(api_key, model_id, system_instruction, prompt)
+            if reply:
                 return {
                     'success': True,
                     'response': reply,
-                    'engine': 'Google Gemini 2.5 Flash',
+                    'engine': display_name,
                     'api_configured': True
                 }
-            else:
-                fallback_reply = generate_deterministic_scientific_response(user_message, session_data)
-                return {
-                    'success': True,
-                    'response': fallback_reply,
-                    'engine': 'BioPrism Deterministic Scientific Interpreter (API parse fallback)',
-                    'api_configured': True
-                }
-    except Exception as e:
-        # Graceful fallback on network or API error
-        fallback_reply = generate_deterministic_scientific_response(user_message, session_data)
+        except Exception as e:
+            last_err = e
+
+    # Graceful fallback on network, key, or API error
+    fallback_reply = generate_deterministic_scientific_response(user_message, session_data)
+    if last_err is not None:
         return {
             'success': True,
             'response': fallback_reply,
             'engine': 'BioPrism Deterministic Scientific Interpreter (API connection fallback)',
             'api_configured': True,
-            'notice': f"External LLM API call encountered: {str(e)[:60]}. Provided grounded interpretation from local analysis data."
+            'notice': f"External LLM API call encountered: {str(last_err)[:80]}. Provided grounded interpretation from local analysis data."
         }
+    return {
+        'success': True,
+        'response': fallback_reply,
+        'engine': 'BioPrism Deterministic Scientific Interpreter (API parse fallback)',
+        'api_configured': True
+    }

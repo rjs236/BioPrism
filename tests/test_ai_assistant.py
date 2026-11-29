@@ -116,3 +116,31 @@ def test_ai_deterministic_grounded_response():
     full_res = ask_ai_assistant("Evaluate machine learning classification performance", mock_session)
     assert full_res["success"] is True
     assert "0.92" in full_res["response"] or "ROC-AUC" in full_res["response"]
+
+def test_gemini_interactions_extraction_and_mock_call(monkeypatch):
+    """Verify Gemini 4 Hydrogen Interactions response parsing and mocked API invocation."""
+    from modules.ai_assistant import _extract_interaction_text
+
+    # Test output_text extraction
+    assert _extract_interaction_text({"output_text": "Grounded answer"}) == "Grounded answer"
+
+    # Test steps model_output fallback extraction
+    rest_steps_payload = {
+        "steps": [
+            {"type": "thought", "summary": "Thinking..."},
+            {"type": "model_output", "content": [{"type": "text", "text": "TP53 is upregulated."}]}
+        ]
+    }
+    assert _extract_interaction_text(rest_steps_payload) == "TP53 is upregulated."
+
+    # Verify ask_ai_assistant returns Gemini 4 Hydrogen when API key & call succeed
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-test-key")
+    monkeypatch.setattr(
+        "modules.ai_assistant._call_gemini_interactions",
+        lambda api_key, model_name, system_instruction, prompt: f"Mocked {model_name} analysis"
+    )
+    res = ask_ai_assistant("Summarize findings", {"dataset_name": "Demo"})
+    assert res["success"] is True
+    assert res["engine"] == "Gemini 4 Hydrogen"
+    assert res["api_configured"] is True
+    assert "gemini-4-hydrogen" in res["response"]
