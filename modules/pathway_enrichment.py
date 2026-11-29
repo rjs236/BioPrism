@@ -1,9 +1,47 @@
 import os
+import re
 import json
+import urllib.parse
+import requests
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import gseapy as gp
+
+# Canonical human KEGG pathway ID lookup for fast offline/direct matching
+KEGG_KNOWN_PATHWAYS = {
+    "pathways in cancer": "hsa05200",
+    "p53 signaling pathway": "hsa04115",
+    "pi3k-akt signaling pathway": "hsa04151",
+    "cell cycle": "hsa04110",
+    "erbb signaling pathway": "hsa04012",
+    "micrornas in cancer": "hsa05206",
+    "transcriptional misregulation in cancer": "hsa05202",
+    "apoptosis": "hsa04210",
+    "mapk signaling pathway": "hsa04010",
+    "ras signaling pathway": "hsa04014",
+    "jak-stat signaling pathway": "hsa04630",
+    "wnt signaling pathway": "hsa04310",
+    "foxo signaling pathway": "hsa04068",
+    "hif-1 signaling pathway": "hsa04066",
+    "mtor signaling pathway": "hsa04150",
+    "breast cancer": "hsa05224",
+    "non-small cell lung cancer": "hsa05223",
+    "colorectal cancer": "hsa05210",
+    "prostate cancer": "hsa05215",
+    "hepatocellular carcinoma": "hsa05225",
+    "gastric cancer": "hsa05226",
+    "pancreatic cancer": "hsa05212",
+    "melanoma": "hsa05218",
+    "proteoglycans in cancer": "hsa05205",
+    "cellular senescence": "hsa04218",
+    "focal adhesion": "hsa04510",
+    "pd-l1 expression and pd-1 checkpoint pathway in cancer": "hsa05235",
+    "central carbon metabolism in cancer": "hsa05230",
+    "endocrine resistance": "hsa01522",
+    "egfr tyrosine kinase inhibitor resistance": "hsa01521",
+    "platinum drug resistance": "hsa01524",
+}
 
 # Curated biological pathways fallback database for offline/air-gapped execution
 BUILTIN_PATHWAY_DB = {
@@ -35,6 +73,198 @@ BUILTIN_PATHWAY_DB = {
         {"term": "PI3K AKT MTOR Signaling", "genes": ["AKT1", "MTOR", "PTEN", "PIK3CA"], "odds_ratio": 16.0, "p_val": 1.1e-5}
     ]
 }
+
+
+def _clean_pathway_query(term):
+    """Strip library suffixes like (GO:...), (R-HSA-...), or trailing KEGG IDs for clean lookup."""
+    s = str(term or "").strip()
+    s = re.sub(r"\s*\((?:GO:\d+|R-HSA-[\w-]+|hsa\d+)\)\s*$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+R-HSA-[\w-]+\s*$", "", s, flags=re.IGNORECASE)
+    return s.strip()
+
+
+def _parse_kegg_flatfile(text):
+    """Parse KEGG REST /get/<entry> flatfile blocks into structured sections."""
+    sections = {}
+    current_key = None
+    for line in (text or "").splitlines():
+        if not line.strip() or line.strip() == "///":
+            continue
+        if len(line) >= 12 and line[:12].strip():
+            current_key = line[:12].strip()
+            val = line[12:].strip()
+            sections.setdefault(current_key, []).append(val)
+        elif current_key:
+            sections[current_key].append(line.strip())
+    return sections
+
+
+def fetch_kegg_pathway_details(term, overlap_genes=None, de_lookup=None):
+    """
+    Resolve an enriched pathway term to KEGG (Homo sapiens hsaXXXXX), retrieve pathway metadata,
+    match overlapping candidate genes with their Entrez IDs/regulation, and build diagram & highlight URLs.
+    """
+    raw_term = str(term or "").strip()
+    if not raw_term:
+        return {"success": False, "message": "No pathway name provided."}
+
+    overlap_list = []
+    if isinstance(overlap_genes, str):
+        overlap_list = [g.strip().upper() for g in re.split(r"[;,\s]+", overlap_genes) if g.strip()]
+    elif isinstance(overlap_genes, (list, tuple)):
+        overlap_list = [str(g).strip().upper() for g in overlap_genes if str(g).strip()]
+
+    de_lookup = de_lookup or {}
+
+    # Detect external database IDs in case of GO / Reactome libraries
+    external_links = []
+    go_match = re.search(r"(GO:\d+)", raw_term, re.IGNORECASE)
+    if go_match:
+        go_id = go_match.group(1).upper()
+        external_links.append({"label": f"QuickGO ({go_id})", "url": f"https://www.ebi.ac.uk/QuickGO/term/{go_id}"})
+    reactome_match = re.search(r"(R-HSA-\d+)", raw_term, re.IGNORECASE)
+    if reactome_match:
+        r_id = reactome_match.group(1).upper()
+        external_links.append({"label": f"Reactome ({r_id})", "url": f"https://reactome.org/PathwayBrowser/#/{r_id}"})
+
+    # 1. Resolve KEGG Pathway ID (hsaXXXXX)
+    kegg_id = None
+    explicit_hsa = re.search(r"\b(hsa\d{5})\b", raw_term, re.IGNORECASE)
+    if explicit_hsa:
+        kegg_id = explicit_hsa.group(1).lower()
+
+    clean_name = _clean_pathway_query(raw_term)
+    clean_lower = clean_name.lower()
+
+    if not kegg_id:
+        kegg_id = KEGG_KNOWN_PATHWAYS.get(clean_lower)
+
+    if not kegg_id:
+        try:
+            q_encoded = urllib.parse.quote_plus(clean_name)
+            r_find = requests.get(f"https://rest.kegg.jp/find/pathway/{q_encoded}", timeout=4.0)
+            if r_find.status_code == 200 and r_find.text.strip():
+                lines = [ln for ln in r_find.text.strip().splitlines() if "\t" in ln]
+                chosen_map = None
+                for ln in lines:
+                    pid, pname = ln.split("\t", 1)
+                    if pname.strip().lower() == clean_lower:
+                        chosen_map = pid.strip()
+                        break
+                if not chosen_map and lines:
+                    chosen_map = lines[0].split("\t", 1)[0].strip()
+                if chosen_map:
+                    num = re.sub(r"^(?:path:)?(?:map|hsa)", "", chosen_map, flags=re.IGNORECASE)
+                    if num.isdigit():
+                        kegg_id = f"hsa{num}"
+        except Exception:
+            pass
+
+    if not kegg_id:
+        return {
+            "success": True,
+            "kegg_found": False,
+            "term": raw_term,
+            "clean_name": clean_name,
+            "kegg_search_url": f"https://www.kegg.jp/kegg-bin/search_pathway_text?keyword={urllib.parse.quote_plus(clean_name)}&mode=1&extend=yes",
+            "external_links": external_links,
+            "matched_genes": [
+                {
+                    "symbol": g,
+                    "entrez_id": None,
+                    "description": "",
+                    "kegg_gene_url": f"https://www.kegg.jp/dbget-bin/www_bfind_sub?mode=bfind&max_hit=20&dbkey=hsa&keywords={urllib.parse.quote_plus(g)}",
+                    "regulation": (de_lookup.get(g) or {}).get("Regulation", "Enriched"),
+                    "log2fc": (de_lookup.get(g) or {}).get("log2FoldChange"),
+                }
+                for g in overlap_list
+            ],
+            "message": "No direct KEGG hsa pathway ID matched this term; search & external database links are provided."
+        }
+
+    # 2. Fetch full pathway details from KEGG REST API
+    name = clean_name
+    description = ""
+    pathway_class = ""
+    diseases = []
+    drugs = []
+    kegg_genes_map = {}
+
+    try:
+        r_get = requests.get(f"https://rest.kegg.jp/get/{kegg_id}", timeout=4.5)
+        if r_get.status_code == 200 and r_get.text.strip():
+            secs = _parse_kegg_flatfile(r_get.text)
+            if secs.get("NAME"):
+                name = re.sub(r"\s*-\s*Homo sapiens.*$", "", secs["NAME"][0]).strip()
+            if secs.get("DESCRIPTION"):
+                description = " ".join(secs["DESCRIPTION"]).strip()
+            if secs.get("CLASS"):
+                pathway_class = " ".join(secs["CLASS"]).strip()
+            for dline in secs.get("DISEASE", [])[:6]:
+                diseases.append(dline)
+            for drline in secs.get("DRUG", [])[:8]:
+                drugs.append(drline)
+            for gline in secs.get("GENE", []):
+                gm = re.match(r"^(\d+)\s+([^;\s]+);?\s*(.*)$", gline)
+                if gm:
+                    eid, sym, gdesc = gm.group(1), gm.group(2).upper(), gm.group(3)
+                    gdesc = re.sub(r"\s*\[(?:KO|EC):[^\]]+\]", "", gdesc).strip()
+                    kegg_genes_map[sym] = {"entrez_id": eid, "description": gdesc}
+    except Exception:
+        pass
+
+    # 3. Match overlapping genes and prepare KEGG highlighted map URL
+    matched_genes = []
+    multi_query_parts = []
+    for g in overlap_list:
+        kinfo = kegg_genes_map.get(g, {})
+        eid = kinfo.get("entrez_id")
+        de_info = de_lookup.get(g) or {}
+        reg = de_info.get("Regulation", "Enriched")
+        lfc = de_info.get("log2FoldChange")
+
+        if eid:
+            color = "red" if reg == "Upregulated" else ("blue" if reg == "Downregulated" else "teal")
+            multi_query_parts.append(f"{eid} {color}")
+            gene_url = f"https://www.kegg.jp/entry/hsa:{eid}"
+        else:
+            gene_url = f"https://www.kegg.jp/dbget-bin/www_bfind_sub?mode=bfind&max_hit=20&dbkey=hsa&keywords={urllib.parse.quote_plus(g)}"
+
+        matched_genes.append({
+            "symbol": g,
+            "entrez_id": eid,
+            "description": kinfo.get("description", ""),
+            "kegg_gene_url": gene_url,
+            "regulation": reg,
+            "log2fc": lfc,
+        })
+
+    kegg_url = f"https://www.kegg.jp/pathway/{kegg_id}"
+    if multi_query_parts:
+        mq = urllib.parse.quote("\n".join(multi_query_parts))
+        kegg_highlighted_url = f"https://www.kegg.jp/kegg-bin/show_pathway?map={kegg_id}&multi_query={mq}"
+    else:
+        kegg_highlighted_url = kegg_url
+
+    return {
+        "success": True,
+        "kegg_found": True,
+        "kegg_id": kegg_id,
+        "term": raw_term,
+        "name": name,
+        "description": description or f"KEGG Homo sapiens signaling and functional pathway entry ({kegg_id}).",
+        "pathway_class": pathway_class or "Homo sapiens Pathway",
+        "total_kegg_genes": len(kegg_genes_map),
+        "diseases": diseases,
+        "drugs": drugs,
+        "matched_genes": matched_genes,
+        "diagram_proxy_url": f"/api/kegg-image/{kegg_id}",
+        "kegg_url": kegg_url,
+        "kegg_entry_url": f"https://www.kegg.jp/entry/{kegg_id}",
+        "kegg_highlighted_url": kegg_highlighted_url,
+        "external_links": external_links,
+    }
+
 
 def run_pathway_enrichment(sig_genes, gene_set="KEGG_2021_Human", cutoff=0.05):
     """
@@ -115,7 +345,7 @@ def run_pathway_enrichment(sig_genes, gene_set="KEGG_2021_Human", cutoff=0.05):
             'overlap': overlap
         })
 
-    # Interactive Bar Plot of top pathways
+    # Interactive Bar Plot of top pathways (includes full term & genes in customdata for click-to-KEGG)
     bar_plot_json = None
     try:
         top_plot = results[:10]
@@ -123,11 +353,16 @@ def run_pathway_enrichment(sig_genes, gene_set="KEGG_2021_Human", cutoff=0.05):
             terms = [r['term'][:45] + ('...' if len(r['term']) > 45 else '') for r in top_plot][::-1]
             scores = [-np.log10(max(r['adj_p_val'], 1e-20)) for r in top_plot][::-1]
             odds_ratios = [r['odds_ratio'] for r in top_plot][::-1]
+            custom_rows = [
+                [r['term'], r['genes'], r['adj_p_val'], r['odds_ratio'], r['overlap']]
+                for r in top_plot
+            ][::-1]
 
             fig_bar = go.Figure(go.Bar(
                 x=scores,
                 y=terms,
                 orientation='h',
+                customdata=custom_rows,
                 marker=dict(
                     color=odds_ratios,
                     colorscale=[[0, '#06b6d4'], [1, '#0d9488']],
@@ -135,7 +370,7 @@ def run_pathway_enrichment(sig_genes, gene_set="KEGG_2021_Human", cutoff=0.05):
                 ),
                 text=[f"FDR: {r['adj_p_val']:.2e}" for r in top_plot][::-1],
                 textposition='auto',
-                hovertemplate="<b>%{y}</b><br>-log10(FDR): %{x:.2f}<extra></extra>"
+                hovertemplate="<b>%{customdata[0]}</b><br>-log10(FDR): %{x:.2f}<br>Overlap: %{customdata[4]}<br><i>Click bar to inspect pathway in KEGG</i><extra></extra>"
             ))
             fig_bar.update_layout(
                 title=f"Enriched Biological Pathways ({gene_set})",

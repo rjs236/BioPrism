@@ -1,10 +1,12 @@
 import os
+import re
 import sys
 import io
 import uuid
 import json
 import sqlite3
 import datetime
+import requests
 import pandas as pd
 from flask import Flask, render_template, request, jsonify, send_file, redirect, url_for, flash, Response
 from werkzeug.utils import secure_filename
@@ -14,7 +16,7 @@ from config import Config
 from modules.preprocessing import validate_and_preprocess
 from modules.data_upload import load_geo_dataset, get_curated_geo_list
 from modules.differential_expression import run_differential_expression, benjamini_hochberg
-from modules.pathway_enrichment import run_pathway_enrichment
+from modules.pathway_enrichment import run_pathway_enrichment, fetch_kegg_pathway_details
 from modules.network_analysis import build_and_analyze_network
 from modules.biomarker_validation import run_biomarker_classification
 from modules.ai_assistant import ask_ai_assistant, get_gemini_api_key
@@ -654,6 +656,63 @@ def api_run_enrichment():
         res['history_record'] = sync_analysis_history(sess)
         res['session_snapshot'] = build_session_snapshot(sess)
     return jsonify(res)
+
+@app.route('/api/kegg-pathway', methods=['GET', 'POST'])
+def api_kegg_pathway():
+    """Fetch KEGG pathway metadata, gene annotations, and interactive/static map links for a clicked pathway."""
+    if request.method == 'POST':
+        data = request.get_json() or {}
+        session_id = data.get('session_id')
+        if data.get('session_snapshot') and session_id:
+            sess = restore_session_from_snapshot(session_id, data['session_snapshot'])
+        else:
+            sess = get_or_create_session(session_id)
+        term = data.get('term', '')
+        genes = data.get('genes', '')
+    else:
+        session_id = request.args.get('session_id')
+        sess = get_or_create_session(session_id) if session_id else {}
+        term = request.args.get('term', '')
+        genes = request.args.get('genes', '')
+
+    # Build differential expression lookup for overlapping gene regulation badges
+    de_lookup = {}
+    de_df = sess.get('de_df')
+    if de_df is not None and not de_df.empty:
+        for _, row in de_df.iterrows():
+            g = str(row.get('Gene', '')).strip().upper()
+            if g:
+                de_lookup[g] = {
+                    'Regulation': str(row.get('Regulation', 'Significant')),
+                    'log2FoldChange': round(float(row.get('log2FoldChange', 0.0)), 3)
+                }
+    elif (sess.get('de_summary') or {}).get('top_de_genes'):
+        for row in sess['de_summary']['top_de_genes']:
+            g = str(row.get('Gene', '')).strip().upper()
+            if g:
+                de_lookup[g] = {
+                    'Regulation': str(row.get('Regulation', 'Significant')),
+                    'log2FoldChange': round(float(row.get('log2FoldChange', 0.0)), 3)
+                }
+
+    res = fetch_kegg_pathway_details(term=term, overlap_genes=genes, de_lookup=de_lookup)
+    return jsonify(res)
+
+@app.route('/api/kegg-image/<kegg_id>')
+def api_kegg_image(kegg_id):
+    """Proxy official KEGG pathway diagram PNG cleanly for inline modal display."""
+    clean_id = str(kegg_id or '').strip().lower()
+    if not re.match(r'^(hsa|map)\d{5}$', clean_id):
+        return jsonify({'error': 'Invalid KEGG pathway ID.'}), 400
+    try:
+        r = requests.get(f"https://rest.kegg.jp/get/{clean_id}/image", timeout=5.0)
+        if r.status_code == 200 and r.content:
+            resp = Response(r.content, mimetype='image/png')
+            resp.headers['Cache-Control'] = 'public, max-age=86400'
+            return resp
+    except Exception:
+        pass
+    return jsonify({'error': 'Unable to retrieve KEGG pathway diagram.'}), 404
 
 # ----------------- MODULE 3: NETWORK & HUB GENES APIS -----------------
 

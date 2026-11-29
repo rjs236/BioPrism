@@ -7,7 +7,7 @@
     <div class="d-flex align-items-center justify-content-between mb-3">
         <div>
             <h3 class="fw-bold mb-1" style="color: var(--navy-dark);">Biological Pathway Enrichment</h3>
-            <p class="text-muted small mb-0">Discover biological processes and signaling cascades enriched among your differentially expressed genes using GSEApy.</p>
+            <p class="text-muted small mb-0">Discover biological processes and signaling cascades enriched among your differentially expressed genes using GSEApy & KEGG.</p>
         </div>
         <div class="d-flex gap-2">
             <a href="{{ url_for('differential_expression_page') }}" class="btn btn-sm btn-outline-secondary">
@@ -26,7 +26,7 @@
                 <i class="bi bi-diagram-3-fill text-teal" style="color: var(--primary-teal);"></i>
                 <span>Enrichment Parameters & Gene Set Selection</span>
             </h5>
-            <span class="badge bg-light text-dark border">GSEApy Enrichr</span>
+            <span class="badge bg-light text-dark border">GSEApy Enrichr & KEGG Connect</span>
         </div>
 
         <form id="enrichmentForm">
@@ -67,9 +67,11 @@
                 <i class="bi bi-bar-chart-fill text-teal" style="color: var(--primary-teal);"></i>
                 <span>Enriched Signaling Pathways (-log₁₀ FDR)</span>
             </h5>
-            <span class="text-muted small">Horizontal Rank Order</span>
+            <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                <i class="bi bi-cursor-fill me-1"></i>Click any bar to view KEGG Pathway Diagram
+            </span>
         </div>
-        <div id="pathwayPlotContainer" style="height: 420px;">
+        <div id="pathwayPlotContainer" style="height: 420px; cursor: pointer;">
             <div class="text-center py-5 text-muted">Run pathway enrichment to display interactive chart.</div>
         </div>
     </div>
@@ -81,7 +83,7 @@
                 <i class="bi bi-table text-primary"></i>
                 <span>Enriched Pathway Details & Overlapping Transcripts</span>
             </h5>
-            <span class="badge bg-light text-dark border">Ranked by Adjusted p-value</span>
+            <span class="badge bg-light text-dark border">Click any pathway to inspect in KEGG</span>
         </div>
         <div class="table-responsive">
             <table class="bio-table" id="pathwaysTable">
@@ -92,26 +94,122 @@
                         <th>Odds Ratio</th>
                         <th>Gene Overlap</th>
                         <th>Overlapping Candidate Genes</th>
+                        <th>KEGG Map</th>
                     </tr>
                 </thead>
                 <tbody id="pathwayTableBody">
                     {% if session and session.pathway_results %}
                         {% for p in session.pathway_results %}
-                        <tr>
-                            <td><strong>{{ p.term }}</strong></td>
+                        <tr class="pathway-row" style="cursor: pointer;"
+                            data-term="{{ p.term }}"
+                            data-genes="{{ p.genes }}"
+                            data-fdr="{{ p.adj_p_val }}"
+                            data-odds="{{ p.odds_ratio }}"
+                            data-overlap="{{ p.overlap if p.overlap else '-' }}">
+                            <td><strong class="text-primary">{{ p.term }}</strong></td>
                             <td>{{ "%.2e"|format(p.adj_p_val) }}</td>
                             <td>{{ p.odds_ratio }}</td>
                             <td><span class="badge bg-secondary">{{ p.overlap if p.overlap else '-' }}</span></td>
                             <td><small class="text-muted">{{ p.genes }}</small></td>
+                            <td>
+                                <button type="button" class="btn btn-sm btn-outline-teal py-0 px-2 btnInspectKegg" style="border-color: var(--primary-teal); color: var(--primary-teal);">
+                                    <i class="bi bi-diagram-3 me-1"></i> KEGG
+                                </button>
+                            </td>
                         </tr>
                         {% endfor %}
                     {% else %}
                         <tr>
-                            <td colspan="5" class="text-center py-4 text-muted">No enriched pathways calculated yet. Click "Compute Pathway Enrichment" above.</td>
+                            <td colspan="6" class="text-center py-4 text-muted">No enriched pathways calculated yet. Click "Compute Pathway Enrichment" above.</td>
                         </tr>
                     {% endif %}
                 </tbody>
             </table>
+        </div>
+    </div>
+</div>
+
+<!-- KEGG Pathway Inspector Modal -->
+<div class="modal fade" id="keggPathwayModal" tabindex="-1" aria-labelledby="keggModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header" style="background: linear-gradient(135deg, #0f172a 0%, #0d9488 100%); color: white;">
+                <div>
+                    <div class="d-flex align-items-center gap-2 mb-1">
+                        <span class="badge bg-light text-dark fw-bold" id="keggModalIdBadge">KEGG Pathway</span>
+                        <span class="badge bg-info text-dark" id="keggModalClassBadge">Signaling</span>
+                    </div>
+                    <h5 class="modal-title fw-bold mb-0" id="keggModalTitle">Loading Pathway...</h5>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <!-- Loading Indicator -->
+                <div id="keggModalLoader" class="text-center py-5">
+                    <div class="spinner-border text-primary mb-3" role="status"></div>
+                    <div class="fw-semibold text-muted">Connecting to KEGG Pathway Database...</div>
+                </div>
+
+                <!-- Loaded Content -->
+                <div id="keggModalContent" style="display: none;">
+                    <!-- Enrichment Summary & External Links Bar -->
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3 border-bottom">
+                        <div class="d-flex flex-wrap gap-2" id="keggModalStatsPills"></div>
+                        <div class="d-flex flex-wrap gap-2" id="keggModalLinks"></div>
+                    </div>
+
+                    <div class="row g-4">
+                        <!-- Left: Official KEGG Diagram -->
+                        <div class="col-lg-7">
+                            <div class="border rounded-3 p-3 bg-light h-100">
+                                <div class="d-flex align-items-center justify-content-between mb-2">
+                                    <strong class="small text-uppercase text-muted">
+                                        <i class="bi bi-image text-teal me-1" style="color: var(--primary-teal);"></i>
+                                        KEGG Pathway Map Diagram
+                                    </strong>
+                                    <a id="keggDiagramOpenNew" href="#" target="_blank" rel="noopener" class="small text-decoration-none">
+                                        <i class="bi bi-box-arrow-up-right me-1"></i>Open Interactive Highlighted Map
+                                    </a>
+                                </div>
+                                <div id="keggDiagramWrapper" class="text-center bg-white rounded border p-2" style="min-height: 320px; overflow: auto;">
+                                    <img id="keggDiagramImg" src="" alt="KEGG Pathway Diagram" class="img-fluid rounded" style="display: none; max-height: 520px;">
+                                    <div id="keggDiagramFallback" class="py-5 text-muted small" style="display: none;"></div>
+                                </div>
+                                <div class="mt-2 small text-muted">
+                                    <i class="bi bi-info-circle me-1"></i>
+                                    Click <strong>Open Interactive Highlighted Map</strong> above to view this KEGG diagram with your overlapping DEGs highlighted (<span class="text-danger fw-semibold">red = upregulated</span>, <span class="text-primary fw-semibold">blue = downregulated</span>).
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Right: Description, Matched Genes, Diseases & Drugs -->
+                        <div class="col-lg-5">
+                            <div class="mb-3">
+                                <h6 class="fw-bold text-dark mb-1">Biological Mechanism (KEGG Description)</h6>
+                                <p class="small text-muted mb-0" id="keggModalDescription">-</p>
+                            </div>
+
+                            <div class="mb-3">
+                                <h6 class="fw-bold text-dark mb-2">
+                                    Overlapping Enriched Genes
+                                    <span class="badge bg-secondary ms-1" id="keggModalGeneCount">0</span>
+                                </h6>
+                                <div id="keggModalGenesList" class="d-flex flex-column gap-2" style="max-height: 260px; overflow-y: auto;"></div>
+                            </div>
+
+                            <div id="keggModalDiseaseBox" class="mb-3" style="display: none;">
+                                <h6 class="fw-bold text-dark mb-1 small text-uppercase">Associated Diseases</h6>
+                                <div id="keggModalDiseases" class="small text-muted"></div>
+                            </div>
+
+                            <div id="keggModalDrugBox" style="display: none;">
+                                <h6 class="fw-bold text-dark mb-1 small text-uppercase">KEGG Pathway-Linked Drugs</h6>
+                                <div id="keggModalDrugs" class="small text-muted"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 </div>
@@ -121,10 +219,232 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const sid = BioPrism.getSessionId();
+    let currentPathways = {{ (session.pathway_results if session and session.pathway_results else []) | tojson }};
+    let keggModalInstance = null;
+
+    function getModal() {
+        if (!keggModalInstance) {
+            const modalEl = document.getElementById('keggPathwayModal');
+            if (modalEl && typeof bootstrap !== 'undefined') {
+                keggModalInstance = new bootstrap.Modal(modalEl);
+            }
+        }
+        return keggModalInstance;
+    }
+
+    function escapeHtml(str) {
+        return String(str || '').replace(/[&<>"']/g, s => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[s]));
+    }
+
+    async function inspectKeggPathway(meta) {
+        if (!meta || !meta.term) return;
+        const modal = getModal();
+        const loader = document.getElementById('keggModalLoader');
+        const content = document.getElementById('keggModalContent');
+        const titleEl = document.getElementById('keggModalTitle');
+        const idBadge = document.getElementById('keggModalIdBadge');
+        const classBadge = document.getElementById('keggModalClassBadge');
+
+        titleEl.innerText = meta.term;
+        idBadge.innerText = 'Resolving KEGG ID...';
+        classBadge.innerText = 'Homo sapiens';
+        loader.style.display = 'block';
+        content.style.display = 'none';
+        if (modal) modal.show();
+
+        const res = await BioPrism.apiPost('/api/kegg-pathway', {
+            session_id: sid,
+            term: meta.term,
+            genes: meta.genes || ''
+        });
+
+        loader.style.display = 'none';
+        content.style.display = 'block';
+
+        if (!res || !res.success) {
+            document.getElementById('keggModalDescription').innerText = (res && res.message) || 'Could not resolve pathway details.';
+            return;
+        }
+
+        titleEl.innerText = res.name || meta.term;
+        idBadge.innerText = res.kegg_found ? `KEGG: ${res.kegg_id}` : 'Pathway Search';
+        classBadge.innerText = res.pathway_class || 'Biological Pathway';
+
+        // Enrichment metric pills
+        const pillsEl = document.getElementById('keggModalStatsPills');
+        pillsEl.innerHTML = '';
+        if (meta.adj_p_val !== undefined && meta.adj_p_val !== null && meta.adj_p_val !== '') {
+            pillsEl.innerHTML += `<span class="badge bg-success-subtle text-success border border-success-subtle">FDR: ${Number(meta.adj_p_val).toExponential(2)}</span>`;
+        }
+        if (meta.odds_ratio) {
+            pillsEl.innerHTML += `<span class="badge bg-primary-subtle text-primary border border-primary-subtle">Odds Ratio: ${escapeHtml(meta.odds_ratio)}</span>`;
+        }
+        if (meta.overlap && meta.overlap !== '-') {
+            pillsEl.innerHTML += `<span class="badge bg-secondary">Overlap: ${escapeHtml(meta.overlap)}</span>`;
+        }
+
+        // Action links
+        const linksEl = document.getElementById('keggModalLinks');
+        linksEl.innerHTML = '';
+        const openHighlightEl = document.getElementById('keggDiagramOpenNew');
+        if (res.kegg_found) {
+            const hlUrl = res.kegg_highlighted_url || res.kegg_url;
+            linksEl.innerHTML += `
+                <a href="${hlUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-bio-primary">
+                    <i class="bi bi-diagram-3-fill me-1"></i> Open Highlighted Map in KEGG
+                </a>
+                <a href="${res.kegg_entry_url}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">
+                    <i class="bi bi-box-arrow-up-right me-1"></i> KEGG Entry (${escapeHtml(res.kegg_id)})
+                </a>
+            `;
+            openHighlightEl.href = hlUrl;
+            openHighlightEl.style.display = 'inline';
+        } else if (res.kegg_search_url) {
+            linksEl.innerHTML += `
+                <a href="${res.kegg_search_url}" target="_blank" rel="noopener" class="btn btn-sm btn-bio-primary">
+                    <i class="bi bi-search me-1"></i> Search in KEGG
+                </a>
+            `;
+            openHighlightEl.href = res.kegg_search_url;
+        }
+        (res.external_links || []).forEach(ext => {
+            linksEl.innerHTML += `
+                <a href="${ext.url}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info">
+                    <i class="bi bi-box-arrow-up-right me-1"></i> ${escapeHtml(ext.label)}
+                </a>
+            `;
+        });
+
+        // Diagram image
+        const imgEl = document.getElementById('keggDiagramImg');
+        const fallbackEl = document.getElementById('keggDiagramFallback');
+        imgEl.style.display = 'none';
+        fallbackEl.style.display = 'none';
+        if (res.kegg_found && res.diagram_proxy_url) {
+            fallbackEl.innerHTML = '<div class="spinner-border spinner-border-sm text-secondary me-2"></div>Loading official KEGG diagram...';
+            fallbackEl.style.display = 'block';
+            imgEl.onload = function() {
+                fallbackEl.style.display = 'none';
+                imgEl.style.display = 'inline-block';
+            };
+            imgEl.onerror = function() {
+                imgEl.style.display = 'none';
+                fallbackEl.innerHTML = `KEGG diagram preview unavailable offline. <a href="${res.kegg_highlighted_url}" target="_blank" rel="noopener">Open directly on KEGG</a>.`;
+                fallbackEl.style.display = 'block';
+            };
+            imgEl.src = res.diagram_proxy_url;
+        } else {
+            fallbackEl.innerHTML = res.message || 'No KEGG diagram matched for this non-KEGG term.';
+            fallbackEl.style.display = 'block';
+        }
+
+        // Description
+        document.getElementById('keggModalDescription').innerText = res.description || res.message || '-';
+
+        // Matched Genes
+        const genesListEl = document.getElementById('keggModalGenesList');
+        const matched = res.matched_genes || [];
+        document.getElementById('keggModalGeneCount').innerText = matched.length;
+        genesListEl.innerHTML = '';
+        if (matched.length === 0) {
+            genesListEl.innerHTML = '<div class="small text-muted">No overlapping gene symbols listed.</div>';
+        } else {
+            matched.forEach(g => {
+                const regClass = g.regulation === 'Upregulated' ? 'badge-upreg'
+                    : (g.regulation === 'Downregulated' ? 'badge-downreg' : 'bg-secondary');
+                const lfcText = (g.log2fc !== null && g.log2fc !== undefined) ? `log₂FC: ${Number(g.log2fc).toFixed(2)}` : '';
+                const div = document.createElement('div');
+                div.className = 'p-2 border rounded bg-light d-flex align-items-start justify-content-between gap-2';
+                div.innerHTML = `
+                    <div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <a href="${g.kegg_gene_url}" target="_blank" rel="noopener" class="fw-bold text-decoration-none">${escapeHtml(g.symbol)}</a>
+                            <span class="badge ${regClass}" style="font-size: 0.7rem;">${escapeHtml(g.regulation)}</span>
+                            ${lfcText ? `<small class="text-muted">${lfcText}</small>` : ''}
+                        </div>
+                        ${g.description ? `<div class="text-muted" style="font-size: 0.78rem;">${escapeHtml(g.description)}</div>` : ''}
+                    </div>
+                    <a href="${g.kegg_gene_url}" target="_blank" rel="noopener" class="btn btn-sm btn-link p-0 text-muted" title="Open Gene in KEGG">
+                        <i class="bi bi-box-arrow-up-right"></i>
+                    </a>
+                `;
+                genesListEl.appendChild(div);
+            });
+        }
+
+        // Diseases & Drugs
+        const disBox = document.getElementById('keggModalDiseaseBox');
+        const disEl = document.getElementById('keggModalDiseases');
+        if (res.diseases && res.diseases.length > 0) {
+            disEl.innerHTML = res.diseases.map(d => `<div>• ${escapeHtml(d)}</div>`).join('');
+            disBox.style.display = 'block';
+        } else {
+            disBox.style.display = 'none';
+        }
+
+        const drugBox = document.getElementById('keggModalDrugBox');
+        const drugEl = document.getElementById('keggModalDrugs');
+        if (res.drugs && res.drugs.length > 0) {
+            drugEl.innerHTML = res.drugs.map(d => `<span class="badge bg-light text-dark border me-1 mb-1">${escapeHtml(d)}</span>`).join('');
+            drugBox.style.display = 'block';
+        } else {
+            drugBox.style.display = 'none';
+        }
+    }
+
+    function bindPathwayChartClicks() {
+        const plotEl = document.getElementById('pathwayPlotContainer');
+        if (!plotEl || typeof plotEl.on !== 'function') return;
+        if (typeof plotEl.removeAllListeners === 'function') {
+            plotEl.removeAllListeners('plotly_click');
+        }
+        plotEl.on('plotly_click', function(eventData) {
+            if (!eventData || !eventData.points || !eventData.points.length) return;
+            const pt = eventData.points[0];
+            if (Array.isArray(pt.customdata) && pt.customdata.length >= 2) {
+                inspectKeggPathway({
+                    term: pt.customdata[0],
+                    genes: pt.customdata[1],
+                    adj_p_val: pt.customdata[2],
+                    odds_ratio: pt.customdata[3],
+                    overlap: pt.customdata[4]
+                });
+                return;
+            }
+            // Fallback match by y-axis label (for older cached session plots without customdata)
+            const yLabel = String(pt.y || '').replace(/\.\.\.$/, '').trim().toLowerCase();
+            const matched = (currentPathways || []).find(p =>
+                String(p.term || '').toLowerCase().startsWith(yLabel)
+            );
+            if (matched) {
+                inspectKeggPathway(matched);
+            } else if (pt.y) {
+                inspectKeggPathway({ term: String(pt.y), genes: '' });
+            }
+        });
+    }
+
+    function bindTableRowClicks() {
+        document.querySelectorAll('#pathwayTableBody tr.pathway-row').forEach(tr => {
+            tr.addEventListener('click', function() {
+                inspectKeggPathway({
+                    term: this.getAttribute('data-term'),
+                    genes: this.getAttribute('data-genes'),
+                    adj_p_val: this.getAttribute('data-fdr'),
+                    odds_ratio: this.getAttribute('data-odds'),
+                    overlap: this.getAttribute('data-overlap')
+                });
+            });
+        });
+    }
 
     {% if session and session.pathway_bar_plot %}
         BioPrism.renderPlotly('pathwayPlotContainer', {{ session.pathway_bar_plot | tojson }});
+        bindPathwayChartClicks();
     {% endif %}
+    bindTableRowClicks();
 
     document.getElementById('enrichmentForm').addEventListener('submit', async function(e) {
         e.preventDefault();
@@ -144,24 +464,39 @@ document.addEventListener('DOMContentLoaded', function() {
         if (res.success) {
             BioPrism.notify("Pathway enrichment analysis complete!", "success");
             statusText.innerText = res.message + ` (Source: ${res.source || 'Enrichr'})`;
+            currentPathways = res.results || [];
 
             if (res.bar_plot) {
                 BioPrism.renderPlotly('pathwayPlotContainer', res.bar_plot);
+                bindPathwayChartClicks();
             }
 
             const tbody = document.getElementById('pathwayTableBody');
             tbody.innerHTML = '';
-            (res.results || []).forEach(p => {
+            currentPathways.forEach(p => {
                 const tr = document.createElement('tr');
+                tr.className = 'pathway-row';
+                tr.style.cursor = 'pointer';
+                tr.setAttribute('data-term', p.term || '');
+                tr.setAttribute('data-genes', p.genes || '');
+                tr.setAttribute('data-fdr', p.adj_p_val);
+                tr.setAttribute('data-odds', p.odds_ratio);
+                tr.setAttribute('data-overlap', p.overlap || '-');
                 tr.innerHTML = `
-                    <td><strong>${p.term}</strong></td>
+                    <td><strong class="text-primary">${escapeHtml(p.term)}</strong></td>
                     <td>${Number(p.adj_p_val).toExponential(2)}</td>
                     <td>${p.odds_ratio}</td>
-                    <td><span class="badge bg-secondary">${p.overlap || '-'}</span></td>
-                    <td><small class="text-muted">${p.genes}</small></td>
+                    <td><span class="badge bg-secondary">${escapeHtml(p.overlap || '-')}</span></td>
+                    <td><small class="text-muted">${escapeHtml(p.genes)}</small></td>
+                    <td>
+                        <button type="button" class="btn btn-sm py-0 px-2 btnInspectKegg" style="border-color: var(--primary-teal); color: var(--primary-teal);">
+                            <i class="bi bi-diagram-3 me-1"></i> KEGG
+                        </button>
+                    </td>
                 `;
                 tbody.appendChild(tr);
             });
+            bindTableRowClicks();
         } else {
             BioPrism.notify(res.message || "Pathway enrichment failed.", "error");
             statusText.innerText = "Error: " + (res.message || '');

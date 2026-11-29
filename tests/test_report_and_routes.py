@@ -212,3 +212,19 @@ def test_reports_no_auto_download_and_results_persistence(flask_client):
 
     # Clean up test run from history
     flask_client.post("/api/history/delete", json={"id": sid})
+
+def test_kegg_api_routes(flask_client):
+    """Test /api/kegg-pathway resolution and /api/kegg-image input validation."""
+    r = flask_client.post("/api/kegg-pathway", json={
+        "session_id": "kegg_route_test",
+        "term": "Pathways in cancer",
+        "genes": "TP53;AKT1;MYC"
+    })
+    assert r.status_code == 200
+    data = r.get_json()
+    assert data["success"] is True
+    assert data["kegg_found"] is True
+    assert data["kegg_id"] == "hsa05200"
+
+    r_bad = flask_client.get("/api/kegg-image/invalid_id")
+    assert r_bad.status_code == 400

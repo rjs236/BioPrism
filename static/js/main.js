@@ -352,7 +352,8 @@ const BioPrism = {
         const activeSid = (payload && payload.session_id) || this.getSessionId();
         const statefulEndpoints = [
             '/api/run-de', '/api/run-enrichment', '/api/run-network',
-            '/api/run-validation', '/api/ai/chat', '/api/generate-report'
+            '/api/run-validation', '/api/ai/chat', '/api/generate-report',
+            '/api/kegg-pathway'
         ];
         let requestPayload = Object.assign({}, payload || {});
         if (statefulEndpoints.includes(url) && !requestPayload.session_snapshot && activeSid) {

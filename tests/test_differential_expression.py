@@ -63,7 +63,26 @@ def test_pathway_enrichment_handling():
     assert res["success"] is True
     assert "results" in res
     assert isinstance(res["results"], list)
+    if res.get("bar_plot"):
+        assert "customdata" in res["bar_plot"]["data"][0]
 
     # Test with empty gene list
     res_empty = run_pathway_enrichment([], gene_set="KEGG_2021_Human")
     assert res_empty["success"] is False
+
+def test_kegg_pathway_lookup_resolution():
+    """Verify KEGG pathway resolver maps pathway terms cleanly even offline."""
+    from modules.pathway_enrichment import fetch_kegg_pathway_details
+    res = fetch_kegg_pathway_details(
+        term="p53 signaling pathway",
+        overlap_genes="TP53;MDM2;CDKN1A",
+        de_lookup={"TP53": {"Regulation": "Upregulated", "log2FoldChange": 3.5}}
+    )
+    assert res["success"] is True
+    assert res["kegg_found"] is True
+    assert res["kegg_id"] == "hsa04115"
+    assert res["diagram_proxy_url"] == "/api/kegg-image/hsa04115"
+    assert "https://www.kegg.jp/pathway/hsa04115" == res["kegg_url"]
+    symbols = [g["symbol"] for g in res["matched_genes"]]
+    assert symbols == ["TP53", "MDM2", "CDKN1A"]
+    assert res["matched_genes"][0]["regulation"] == "Upregulated"

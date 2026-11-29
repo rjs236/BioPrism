@@ -190,18 +190,18 @@ function loadDemoDataset(type) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: type, session_id: currentSessionId })
     })
-    .then(r => r.json())
-    .then(data => handleUploadResponse(data))
-    .catch(err => {
-        hideSpinner();
-        alert(`Failed to load demo: ${err.message}`);
-    });
+        .then(r => r.json())
+        .then(data => handleUploadResponse(data))
+        .catch(err => {
+            hideSpinner();
+            alert(`Failed to load demo: ${err.message}`);
+        });
 }
 
 // Form Upload Handler
 const uploadForm = document.getElementById('upload-form');
 if (uploadForm) {
-    uploadForm.addEventListener('submit', function(e) {
+    uploadForm.addEventListener('submit', function (e) {
         e.preventDefault();
         showSpinner("Uploading, inspecting, and validating matrix parity...");
         const formData = new FormData(uploadForm);
@@ -211,12 +211,12 @@ if (uploadForm) {
             method: 'POST',
             body: formData
         })
-        .then(r => r.json())
-        .then(data => handleUploadResponse(data))
-        .catch(err => {
-            hideSpinner();
-            alert(`Upload error: ${err.message}`);
-        });
+            .then(r => r.json())
+            .then(data => handleUploadResponse(data))
+            .catch(err => {
+                hideSpinner();
+                alert(`Upload error: ${err.message}`);
+            });
     });
 }
 
@@ -249,33 +249,33 @@ function runDifferentialExpression() {
         fdr_threshold: fdr,
         log2fc_threshold: fc
     })
-    .then(data => {
-        hideSpinner();
-        if (!data.success) {
-            alert(`Differential Expression Error: ${data.message}`);
-            return;
-        }
-        _cacheWorkspaceState(data);
+        .then(data => {
+            hideSpinner();
+            if (!data.success) {
+                alert(`Differential Expression Error: ${data.message}`);
+                return;
+            }
+            _cacheWorkspaceState(data);
 
-        const sum = data.summary || {};
-        document.getElementById('kpi-de-sig').innerText = sum.significant_total || 0;
-        document.getElementById('kpi-de-up').innerText = sum.upregulated || 0;
-        document.getElementById('kpi-de-down').innerText = sum.downregulated || 0;
-        document.getElementById('kpi-de-ns').innerText = sum.not_significant || 0;
-        document.getElementById('de-engine-badge').innerText = sum.engine || 'Differential Expression';
+            const sum = data.summary || {};
+            document.getElementById('kpi-de-sig').innerText = sum.significant_total || 0;
+            document.getElementById('kpi-de-up').innerText = sum.upregulated || 0;
+            document.getElementById('kpi-de-down').innerText = sum.downregulated || 0;
+            document.getElementById('kpi-de-ns').innerText = sum.not_significant || 0;
+            document.getElementById('de-engine-badge').innerText = sum.engine || 'Differential Expression';
 
-        // Render Volcano Plot
-        if (data.volcano_plot) {
-            Plotly.newPlot('volcano-plot-container', data.volcano_plot.data, data.volcano_plot.layout, { responsive: true });
-        }
+            // Render Volcano Plot
+            if (data.volcano_plot) {
+                Plotly.newPlot('volcano-plot-container', data.volcano_plot.data, data.volcano_plot.layout, { responsive: true });
+            }
 
-        // Render DE Table
-        const tableBody = document.getElementById('de-genes-table-body');
-        tableBody.innerHTML = '';
-        (data.top_genes || []).forEach(g => {
-            const badgeClass = g.Regulation === 'Upregulated' ? 'badge-reg-up' :
-                               g.Regulation === 'Downregulated' ? 'badge-reg-down' : 'badge-reg-ns';
-            tableBody.innerHTML += `
+            // Render DE Table
+            const tableBody = document.getElementById('de-genes-table-body');
+            tableBody.innerHTML = '';
+            (data.top_genes || []).forEach(g => {
+                const badgeClass = g.Regulation === 'Upregulated' ? 'badge-reg-up' :
+                    g.Regulation === 'Downregulated' ? 'badge-reg-down' : 'badge-reg-ns';
+                tableBody.innerHTML += `
                 <tr>
                     <td><strong>${g.Gene}</strong></td>
                     <td>${Number(g.log2FoldChange).toFixed(3)}</td>
@@ -285,24 +285,24 @@ function runDifferentialExpression() {
                     <td><span class="${badgeClass}">${g.Regulation}</span></td>
                 </tr>
             `;
-        });
+            });
 
-        // Enable download link
-        const dlBtn = document.getElementById('btn-download-de-csv');
-        if (dlBtn) {
-            dlBtn.classList.remove('disabled');
-            dlBtn.href = `/api/download/de_results?session_id=${currentSessionId}`;
-        }
-        const dlBtn2 = document.getElementById('btn-dl-de-csv-2');
-        if (dlBtn2) {
-            dlBtn2.classList.remove('disabled');
-            dlBtn2.href = `/api/download/de_results?session_id=${currentSessionId}`;
-        }
-    })
-    .catch(err => {
-        hideSpinner();
-        alert(`DE Execution Error: ${err.message}`);
-    });
+            // Enable download link
+            const dlBtn = document.getElementById('btn-download-de-csv');
+            if (dlBtn) {
+                dlBtn.classList.remove('disabled');
+                dlBtn.href = `/api/download/de_results?session_id=${currentSessionId}`;
+            }
+            const dlBtn2 = document.getElementById('btn-dl-de-csv-2');
+            if (dlBtn2) {
+                dlBtn2.classList.remove('disabled');
+                dlBtn2.href = `/api/download/de_results?session_id=${currentSessionId}`;
+            }
+        })
+        .catch(err => {
+            hideSpinner();
+            alert(`DE Execution Error: ${err.message}`);
+        });
 }
 
 function runPathwayEnrichment() {
@@ -310,36 +310,37 @@ function runPathwayEnrichment() {
     showSpinner(`Querying GSEApy / Biological pathways (${db})...`);
 
     _pipelinePost('/api/run-enrichment', { session_id: currentSessionId, gene_set: db })
-    .then(data => {
-        hideSpinner();
-        if (!data.success) {
-            alert(`Pathway Enrichment Note: ${data.message}`);
-            return;
-        }
-        _cacheWorkspaceState(data);
+        .then(data => {
+            hideSpinner();
+            if (!data.success) {
+                alert(`Pathway Enrichment Note: ${data.message}`);
+                return;
+            }
+            _cacheWorkspaceState(data);
 
-        const body = document.getElementById('pathways-table-body');
-        body.innerHTML = '';
-        const results = data.results || [];
-        if (results.length === 0) {
-            body.innerHTML = '<tr><td colspan="3" class="text-center py-2 text-muted">No enriched pathways meeting threshold.</td></tr>';
-            return;
-        }
+            const body = document.getElementById('pathways-table-body');
+            body.innerHTML = '';
+            const results = data.results || [];
+            if (results.length === 0) {
+                body.innerHTML = '<tr><td colspan="3" class="text-center py-2 text-muted">No enriched pathways meeting threshold.</td></tr>';
+                return;
+            }
 
-        results.slice(0, 15).forEach(p => {
-            body.innerHTML += `
+            results.slice(0, 15).forEach(p => {
+                const keggSearchUrl = `https://www.kegg.jp/kegg-bin/search_pathway_text?keyword=${encodeURIComponent(p.term)}&mode=1&extend=yes`;
+                body.innerHTML += `
                 <tr>
-                    <td><strong>${p.term}</strong></td>
+                    <td><a href="${keggSearchUrl}" target="_blank" rel="noopener" class="fw-bold text-decoration-none" title="Open in KEGG">${p.term} <i class="bi bi-box-arrow-up-right small"></i></a></td>
                     <td>${Number(p.adj_p_val).toExponential(2)}</td>
                     <td><small class="text-truncate d-inline-block" style="max-width: 140px;" title="${p.genes}">${p.genes}</small></td>
                 </tr>
             `;
+            });
+        })
+        .catch(err => {
+            hideSpinner();
+            alert(`Enrichment Error: ${err.message}`);
         });
-    })
-    .catch(err => {
-        hideSpinner();
-        alert(`Enrichment Error: ${err.message}`);
-    });
 }
 
 // ==================== MODULE 3: PPI NETWORK & HUB GENES ====================
@@ -355,32 +356,32 @@ function runNetworkAnalysis() {
         species: species,
         confidence_score: conf
     })
-    .then(data => {
-        hideSpinner();
-        if (!data.success) {
-            alert(`Network Construction Note: ${data.message}`);
-            return;
-        }
-        _cacheWorkspaceState(data);
+        .then(data => {
+            hideSpinner();
+            if (!data.success) {
+                alert(`Network Construction Note: ${data.message}`);
+                return;
+            }
+            _cacheWorkspaceState(data);
 
-        const sum = data.summary || {};
-        document.getElementById('kpi-net-nodes').innerText = sum.num_nodes || 0;
-        document.getElementById('kpi-net-edges').innerText = sum.num_edges || 0;
-        document.getElementById('kpi-net-density').innerText = sum.density || 0;
-        document.getElementById('kpi-net-components').innerText = sum.num_components || 0;
-        document.getElementById('network-status-badge').innerText = sum.source_message || 'Network Built';
+            const sum = data.summary || {};
+            document.getElementById('kpi-net-nodes').innerText = sum.num_nodes || 0;
+            document.getElementById('kpi-net-edges').innerText = sum.num_edges || 0;
+            document.getElementById('kpi-net-density').innerText = sum.density || 0;
+            document.getElementById('kpi-net-components').innerText = sum.num_components || 0;
+            document.getElementById('network-status-badge').innerText = sum.source_message || 'Network Built';
 
-        // Render Plotly Network Graph
-        if (data.network_json) {
-            Plotly.newPlot('network-plot-container', data.network_json.data, data.network_json.layout, { responsive: true });
-        }
+            // Render Plotly Network Graph
+            if (data.network_json) {
+                Plotly.newPlot('network-plot-container', data.network_json.data, data.network_json.layout, { responsive: true });
+            }
 
-        // Render Hub Genes Table
-        const hubBody = document.getElementById('hub-genes-table-body');
-        hubBody.innerHTML = '';
-        const hubs = data.hub_genes || [];
-        hubs.slice(0, 15).forEach(h => {
-            hubBody.innerHTML += `
+            // Render Hub Genes Table
+            const hubBody = document.getElementById('hub-genes-table-body');
+            hubBody.innerHTML = '';
+            const hubs = data.hub_genes || [];
+            hubs.slice(0, 15).forEach(h => {
+                hubBody.innerHTML += `
                 <tr>
                     <td><span class="badge bg-secondary">#${h.Hub_Rank}</span></td>
                     <td><strong>${h.Gene}</strong></td>
@@ -390,24 +391,24 @@ function runNetworkAnalysis() {
                     <td>${Number(h.log2FoldChange).toFixed(2)}</td>
                 </tr>
             `;
+            });
+
+            // Pre-populate Module 4 candidate genes input
+            const topHubGeneNames = hubs.slice(0, 8).map(h => h.Gene).join(', ');
+            const mlInput = document.getElementById('ml-genes-input');
+            if (mlInput) mlInput.value = topHubGeneNames;
+
+            // Enable download buttons
+            const hubDl = document.getElementById('btn-download-hubs-csv');
+            if (hubDl) {
+                hubDl.classList.remove('disabled');
+                hubDl.href = `/api/download/hub_genes?session_id=${currentSessionId}`;
+            }
+        })
+        .catch(err => {
+            hideSpinner();
+            alert(`Network Analysis Error: ${err.message}`);
         });
-
-        // Pre-populate Module 4 candidate genes input
-        const topHubGeneNames = hubs.slice(0, 8).map(h => h.Gene).join(', ');
-        const mlInput = document.getElementById('ml-genes-input');
-        if (mlInput) mlInput.value = topHubGeneNames;
-
-        // Enable download buttons
-        const hubDl = document.getElementById('btn-download-hubs-csv');
-        if (hubDl) {
-            hubDl.classList.remove('disabled');
-            hubDl.href = `/api/download/hub_genes?session_id=${currentSessionId}`;
-        }
-    })
-    .catch(err => {
-        hideSpinner();
-        alert(`Network Analysis Error: ${err.message}`);
-    });
 }
 
 // ==================== MODULE 4: VALIDATION & REPORT ====================
@@ -434,28 +435,28 @@ function runMLValidation() {
         cv_splits: splits,
         use_independent_cohort: useIndep
     })
-    .then(data => {
-        hideSpinner();
-        if (!data.success) {
-            alert(`Validation Error: ${data.message}`);
-            return;
-        }
-        _cacheWorkspaceState(data);
+        .then(data => {
+            hideSpinner();
+            if (!data.success) {
+                alert(`Validation Error: ${data.message}`);
+                return;
+            }
+            _cacheWorkspaceState(data);
 
-        const m = data.metrics || {};
-        document.getElementById('kpi-ml-auc').innerText = m.roc_auc !== undefined ? m.roc_auc.toFixed(3) : '-';
-        document.getElementById('kpi-ml-acc').innerText = m.accuracy !== undefined ? `${(m.accuracy * 100).toFixed(1)}%` : '-';
-        document.getElementById('kpi-ml-prec').innerText = m.precision !== undefined ? `${(m.precision * 100).toFixed(1)}%` : '-';
-        document.getElementById('kpi-ml-rec').innerText = m.recall !== undefined ? `${(m.recall * 100).toFixed(1)}%` : '-';
-        document.getElementById('kpi-ml-f1').innerText = m.f1_score !== undefined ? m.f1_score.toFixed(3) : '-';
+            const m = data.metrics || {};
+            document.getElementById('kpi-ml-auc').innerText = m.roc_auc !== undefined ? m.roc_auc.toFixed(3) : '-';
+            document.getElementById('kpi-ml-acc').innerText = m.accuracy !== undefined ? `${(m.accuracy * 100).toFixed(1)}%` : '-';
+            document.getElementById('kpi-ml-prec').innerText = m.precision !== undefined ? `${(m.precision * 100).toFixed(1)}%` : '-';
+            document.getElementById('kpi-ml-rec').innerText = m.recall !== undefined ? `${(m.recall * 100).toFixed(1)}%` : '-';
+            document.getElementById('kpi-ml-f1').innerText = m.f1_score !== undefined ? m.f1_score.toFixed(3) : '-';
 
-        // Render Model Comparison Table if comparison data exists
-        const compContainer = document.getElementById('model-comparison-container');
-        const compBody = document.getElementById('model-comparison-table-body');
-        if (m.comparison && m.comparison.length > 0) {
-            compBody.innerHTML = '';
-            m.comparison.forEach(c => {
-                compBody.innerHTML += `
+            // Render Model Comparison Table if comparison data exists
+            const compContainer = document.getElementById('model-comparison-container');
+            const compBody = document.getElementById('model-comparison-table-body');
+            if (m.comparison && m.comparison.length > 0) {
+                compBody.innerHTML = '';
+                m.comparison.forEach(c => {
+                    compBody.innerHTML += `
                     <tr>
                         <td><strong>${c.Model}</strong></td>
                         <td><span class="badge bg-primary">${Number(c.ROC_AUC).toFixed(3)}</span></td>
@@ -465,57 +466,57 @@ function runMLValidation() {
                         <td>${Number(c.F1_Score).toFixed(3)}</td>
                     </tr>
                 `;
-            });
-            if (compContainer) compContainer.style.display = 'block';
-        } else if (compContainer) {
-            compContainer.style.display = 'none';
-        }
+                });
+                if (compContainer) compContainer.style.display = 'block';
+            } else if (compContainer) {
+                compContainer.style.display = 'none';
+            }
 
-        // Render ROC Curve
-        if (data.roc_plot_json) {
-            Plotly.newPlot('roc-plot-container', data.roc_plot_json.data, data.roc_plot_json.layout, { responsive: true });
-        }
+            // Render ROC Curve
+            if (data.roc_plot_json) {
+                Plotly.newPlot('roc-plot-container', data.roc_plot_json.data, data.roc_plot_json.layout, { responsive: true });
+            }
 
-        // Render Confusion Matrix
-        if (data.cm_plot_json) {
-            Plotly.newPlot('cm-plot-container', data.cm_plot_json.data, data.cm_plot_json.layout, { responsive: true });
-        }
+            // Render Confusion Matrix
+            if (data.cm_plot_json) {
+                Plotly.newPlot('cm-plot-container', data.cm_plot_json.data, data.cm_plot_json.layout, { responsive: true });
+            }
 
-        // Render Gene Coefficients
-        const featBody = document.getElementById('ml-features-table-body');
-        featBody.innerHTML = '';
-        (m.gene_importance || []).forEach(f => {
-            featBody.innerHTML += `
+            // Render Gene Coefficients
+            const featBody = document.getElementById('ml-features-table-body');
+            featBody.innerHTML = '';
+            (m.gene_importance || []).forEach(f => {
+                featBody.innerHTML += `
                 <tr>
                     <td><strong>${f.Gene}</strong></td>
                     <td>${f.Coefficient !== undefined ? f.Coefficient : f.Importance}</td>
                     <td><small class="text-muted">${f.Direction}</small></td>
                 </tr>
             `;
+            });
+
+            // Independent Cohort Results
+            const indepBox = document.getElementById('indep-val-box');
+            const indepDetails = document.getElementById('indep-val-details');
+            if (m.independent_evaluation && m.independent_evaluation.success) {
+                const ie = m.independent_evaluation;
+                indepDetails.innerHTML = `Tested on ${ie.num_samples} independent validation samples. Accuracy: <strong>${ie.accuracy ? (ie.accuracy * 100).toFixed(1) + '%' : 'N/A'}</strong>, ROC-AUC: <strong>${ie.roc_auc || 'N/A'}</strong>. Predicted labels: <code>${ie.predicted_classes.join(', ')}</code>`;
+                indepBox.style.display = 'flex';
+            } else {
+                indepBox.style.display = 'none';
+            }
+
+            // Enable download link
+            const dlMetrics = document.getElementById('btn-dl-metrics-csv');
+            if (dlMetrics) {
+                dlMetrics.classList.remove('disabled');
+                dlMetrics.href = `/api/download/validation_metrics?session_id=${currentSessionId}`;
+            }
+        })
+        .catch(err => {
+            hideSpinner();
+            alert(`Validation Error: ${err.message}`);
         });
-
-        // Independent Cohort Results
-        const indepBox = document.getElementById('indep-val-box');
-        const indepDetails = document.getElementById('indep-val-details');
-        if (m.independent_evaluation && m.independent_evaluation.success) {
-            const ie = m.independent_evaluation;
-            indepDetails.innerHTML = `Tested on ${ie.num_samples} independent validation samples. Accuracy: <strong>${ie.accuracy ? (ie.accuracy * 100).toFixed(1) + '%' : 'N/A'}</strong>, ROC-AUC: <strong>${ie.roc_auc || 'N/A'}</strong>. Predicted labels: <code>${ie.predicted_classes.join(', ')}</code>`;
-            indepBox.style.display = 'flex';
-        } else {
-            indepBox.style.display = 'none';
-        }
-
-        // Enable download link
-        const dlMetrics = document.getElementById('btn-dl-metrics-csv');
-        if (dlMetrics) {
-            dlMetrics.classList.remove('disabled');
-            dlMetrics.href = `/api/download/validation_metrics?session_id=${currentSessionId}`;
-        }
-    })
-    .catch(err => {
-        hideSpinner();
-        alert(`Validation Error: ${err.message}`);
-    });
 }
 
 function generateReport() {
@@ -523,26 +524,4 @@ function generateReport() {
     const snap = typeof BioPrism !== 'undefined' ? BioPrism.getSessionSnapshot(currentSessionId) : null;
     fetch('/api/generate-report', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: currentSessionId, session_snapshot: snap })
-    })
-    .then(r => r.json())
-    .then(data => {
-        hideSpinner();
-        if (data.success && (data.preview_url || data.report_url)) {
-            window.open(`/reports?session_id=${encodeURIComponent(currentSessionId)}`, '_blank');
-        } else {
-            alert("Could not generate report.");
-        }
-    })
-    .catch(err => {
-        hideSpinner();
-        alert(`Report Generation Error: ${err.message}`);
-    });
-}
-
-function resetPipeline() {
-    if (confirm("Reset current pipeline session and start fresh?")) {
-        window.location.href = '/pipeline';
-    }
-}
+        headers: { 'Content-Type': 'applicat
